@@ -6,6 +6,7 @@ Notable changes to hulder. The format follows [Keep a Changelog](https://keepach
 
 ### Added
 
+- `hulder.calibrate` and `hulder calibrate`: a first threshold for a target FPR from one run's scores, by the same binomial-tail rule as `check`'s recalibration. The command reads JSONL, takes `--json`, and exits 12 when there are too few benign examples to certify a threshold (`docs/design.md` §4).
 - `engine_version` is a change under test by default, beside `vllm_version`, so engines other than vLLM need no `--under-test engine_version` (`docs/design.md` §6, metadata rule 1).
 
 ## [0.4.0] - 2026-11-12

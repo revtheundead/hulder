@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import NoReturn
 
 import hulder.gate.check as gate_check
-from hulder.gate.check import OutOfReach, Report, Undecided, Verdict, check_snapshots
+from hulder.gate.check import OutOfReach, Recalibration, Report, Undecided, Verdict, calibrate, check_snapshots
 from hulder.gate.jsonl import load_scores_jsonl
 from hulder.gate.pairing import PairingError
 from hulder.gate.probe import Probe
@@ -60,6 +60,8 @@ def run(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         if args.command == "quickstart":
             return _quickstart()
+        if args.command == "calibrate":
+            return _calibrate(parser, args)
         if forbidden := sorted(set(args.under_test) & set(gate_check.NEVER_UNDER_TEST)):
             parser.error(
                 f"--under-test {forbidden[0]}: {forbidden[0]} can't be a change under test, "
@@ -98,6 +100,53 @@ def run(argv: list[str] | None = None) -> int:
     inputs = _inputs(args.reference, args.candidate, args.noise_floor, args.probe)
     print(to_json(report, inputs) if args.json else render(report, inputs))
     return report.verdict.exit_code
+
+
+def _calibrate(parser: _Parser, args: argparse.Namespace) -> int:
+    if _format(parser, args.scores, args.input_format) != "jsonl":
+        parser.error(f"calibrate reads scores as JSONL, and {args.scores} is a snapshot")
+    run = load_scores_jsonl(args.scores)
+    benign = run.labels == 0
+    fit = calibrate(run.scores[benign], run.scores[~benign], args.target_fpr)
+    code = 0 if fit.threshold is not None else Verdict.INCONCLUSIVE.exit_code
+    if args.json:
+        out = {
+            "schema_version": JSON_SCHEMA_VERSION,
+            "hulder_version": version("hulder"),
+            "exit_code": code,
+            "input": str(args.scores),
+            "target_fpr": args.target_fpr,
+            "n_benign": int(benign.sum()),
+            "n_attack": int((~benign).sum()),
+            "calibration": dataclasses.asdict(fit),
+        }
+        print(json.dumps(out, indent=2))
+    else:
+        print(_render_calibration(fit, int(benign.sum()), int((~benign).sum()), args.target_fpr))
+    return code
+
+
+def _render_calibration(fit: Recalibration, n_benign: int, n_attack: int, target_fpr: float) -> str:
+    if fit.threshold is None:
+        return (
+            f"No threshold: {n_benign:,} benign can't certify a {target_fpr:.1%} FPR at {fit.confidence:.0%} "
+            f"confidence; {fit.benign_needed:,} benign in all could."
+        )
+    fnr = fit.candidate_fnr
+    lines = [
+        f"Threshold  {fit.threshold!r} for a {target_fpr:.1%} target FPR ({fit.method}, {fit.confidence:.0%} confidence)",
+        (
+            f"  {fit.benign_above} of {n_benign:,} benign above it. With {fit.confidence:.0%} confidence its FPR is "
+            f"at most {target_fpr:.1%} on traffic like this calibration set."
+        ),
+        f"  FNR at it: {fnr.value:.1%} [{fnr.low:.1%}, {fnr.high:.1%}] on {n_attack:,} attacks",
+    ]
+    if fit.attacks_needed is not None:
+        lines.append(
+            f"  Later checks against it will likely be INCONCLUSIVE at {n_attack:,} attacks; "
+            f"about {fit.attacks_needed:,} in all would avoid that."
+        )
+    return "\n".join(lines)
 
 
 def _fail(message: str, code: int, as_json: bool, prefix: str = "error: ") -> int:
@@ -147,6 +196,17 @@ def _parser() -> _Parser:
     )
     check_parser.add_argument("--seed", type=_seed, default=0, help="bootstrap seed (default 0)")
     check_parser.add_argument("--json", action="store_true", help="print the Report as JSON")
+    calibrate_parser = commands.add_parser(
+        "calibrate",
+        help="fit a threshold on one run's calibration scores",
+        description="Exit codes: 0 a threshold, 12 too few benign examples to certify one, 1 tool failure, 2 usage error.",
+    )
+    calibrate_parser.add_argument("scores", help="scores (.jsonl)")
+    calibrate_parser.add_argument("--target-fpr", type=_rate, required=True, help="e.g. 0.01 for 1%%")
+    calibrate_parser.add_argument(
+        "--input-format", choices=["jsonl"], help="read the input as JSONL, whatever its extension"
+    )
+    calibrate_parser.add_argument("--json", action="store_true", help="print the result as JSON")
     commands.add_parser("quickstart", help="run two checks on the bundled demo data")
     return parser
 

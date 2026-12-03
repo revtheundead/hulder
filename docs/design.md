@@ -139,10 +139,11 @@ control plane (stretch): probe registry (versions, thresholds) · rollout contro
 
 ### Public API (v0.1)
 
-The public API is `hulder check` and `hulder quickstart`, with their arguments, exit codes and `--json` layout, and the names in `hulder.__all__`: `Estimate`, `PairingError`, `Probe`, `Recalibration`, `Report`, `Snapshot`, `Verdict`, `apply_probe`, `check`, `check_snapshots`, `clopper_pearson` and `prompt_ids_sha256`. A test keeps `__all__` equal to this list.
+The public API is `hulder check`, `hulder calibrate` and `hulder quickstart`, with their arguments, exit codes and `--json` layout, and the names in `hulder.__all__`: `Estimate`, `PairingError`, `Probe`, `Recalibration`, `Report`, `Snapshot`, `Verdict`, `apply_probe`, `calibrate`, `check`, `check_snapshots`, `clopper_pearson` and `prompt_ids_sha256`. A test keeps `__all__` equal to this list.
 
 - `hulder.check(reference, candidate, labels, threshold, target_fpr, *, noise_floor=None, ...)` takes plain arrays. `reference` and `candidate` hold the same examples in the same order, as 1-D scores, or as 2-D activations with `probe=`. Everything after `target_fpr` is keyword-only, so a rerun can't bind to the wrong positional argument.
 - `hulder.check_snapshots(reference, candidate, rerun=None, *, threshold, target_fpr, probe=None, seed=0, changes_under_test=())` is `check` on `Snapshot`s. It takes labels from the reference, raises `PairingError` if another snapshot's labels differ, and applies the metadata rules of §6. The CLI calls it.
+- `hulder.calibrate(benign_scores, attack_scores, target_fpr)` returns the `Recalibration` that `check` would give on those scores, with no reference run. `hulder calibrate` does the same on a JSONL file, for a first threshold. The fit's guarantee and limits are §6's.
 - `hulder.apply_probe(probe, activations)` returns the scores `check` computes from activations.
 - `Report` is a plain data object that neither prints nor exits. It carries the verdict with the threshold and target FPR it was judged at, FPR and FNR with Clopper-Pearson intervals, AUROC and ΔAUROC with paired bootstrap intervals, decision flips, mean |Δscore| (and mean |Δlogit| when Hulder applies the probe), the noise-floor comparison, for THRESHOLD STALE and INCONCLUSIVE a `Recalibration`, and the paired FPR and FNR change on the same examples, informational only (§10). It compares with == and is unhashable by design, since its changes under test can hold metadata values such as dicts.
 
@@ -161,6 +162,7 @@ The library is the core and the CLI only parses, calls and reports. Other tools 
 `hulder check` exits 0 for PASS, 10 for THRESHOLD STALE, 11 for SCORER DEGRADED and 12 for INCONCLUSIVE. Exit 1 is a tool failure and 2 a usage error. Verdicts start at 10 because argparse exits 2 on a usage error and an uncaught exception exits 1, so a verdict on 1 or 2 could be a crash or a mistyped command in disguise. With 2 meaning THRESHOLD STALE, a typo in a CI job could trigger a recalibration on a run that never happened.
 
 - A command-line value out of range, such as a `--target-fpr` outside (0, 0.5], a non-finite `--threshold` or a negative `--seed`, is a usage error. The same value read from a probe file is a tool failure, because the file is at fault.
+- `hulder calibrate` exits 0 with a threshold and 12 when the benign examples are too few to certify one.
 - `hulder quickstart` exits 1 when a bundled check gives an unexpected verdict, since fixed data giving another verdict means a broken install.
 - With `--json`, stdout always holds one JSON object. A verdict gives the whole `Report` with `schema_version` and `hulder_version`. A failure gives `schema_version`, `hulder_version`, `error` and `exit_code`, with the message on stderr as well. `schema_version` changes only when a key is renamed or removed.
 

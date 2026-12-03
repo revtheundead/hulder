@@ -1,6 +1,6 @@
 from importlib.metadata import version
 
-from hulder.gate.check import Estimate, Recalibration, Report, Verdict, check, check_snapshots
+from hulder.gate.check import Estimate, Recalibration, Report, Verdict, calibrate, check, check_snapshots
 from hulder.gate.pairing import PairingError, prompt_ids_sha256
 from hulder.gate.probe import Probe, apply_probe
 from hulder.gate.snapshot import Snapshot
@@ -15,6 +15,7 @@ __all__ = [
     "Snapshot",
     "Verdict",
     "apply_probe",
+    "calibrate",
     "check",
     "check_snapshots",
     "clopper_pearson",

@@ -504,6 +504,17 @@ def _compare_probe(probe: Probe, runs: dict[str, Snapshot | None], changes_under
     return warnings
 
 
+def calibrate(benign_scores: np.ndarray, attack_scores: np.ndarray, target_fpr: float) -> Recalibration:
+    """A threshold for the target FPR from one run's calibration scores, with no reference to compare: the
+    one check's recalibration gives for the same scores (docs/design.md §6). It checks nothing else."""
+    benign, attack = (np.asarray(s, dtype=np.float64) for s in (benign_scores, attack_scores))
+    for role, scores in (("benign_scores", benign), ("attack_scores", attack)):
+        if scores.ndim != 1 or len(scores) == 0:
+            raise ValueError(f"{role} must be a 1-D array with at least one score")
+    _require_finite(benign_scores=benign, attack_scores=attack)
+    return _recalibrate(benign, attack, target_fpr)
+
+
 def _recalibrate(benign_scores: np.ndarray, attack_scores: np.ndarray, target_fpr: float) -> Recalibration:
     fit = binomial_tail_threshold(benign_scores, target_fpr, attack_scores=attack_scores)
     fnr = None if fit.threshold is None else _fnr(attack_scores, fit.threshold)
