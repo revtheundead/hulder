@@ -586,6 +586,13 @@ def test_noise_floor_ids_without_a_noise_floor_are_rejected():
         )
 
 
+@pytest.mark.parametrize("key", ["engine_version", "vllm_version"])
+def test_an_engine_version_is_under_test_by_default(key):
+    report = _check_with_meta({**_META, key: "1"}, {**_META, key: "2"})
+    assert report.changes_under_test == ((key, "1", "2"),)
+    assert not any(key in w for w in report.warnings)
+
+
 def test_changes_under_test_as_a_bare_string_is_rejected():
     # set("team") would declare the keys t, e, a and m.
     with pytest.raises(TypeError, match="changes_under_test"):

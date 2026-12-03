@@ -33,7 +33,16 @@ PROBE_MUST_MATCH = ("layer", "position", "base_model")
 
 # Metadata keys whose differences are the serving change being checked: listed in the
 # Report, never warned about. Every other key, known or not, must match.
-UNDER_TEST = ("model", "revision", "dtype", "quantization", "kv_cache_dtype", "vllm_version", "batch_size")
+UNDER_TEST = (
+    "model",
+    "revision",
+    "dtype",
+    "quantization",
+    "kv_cache_dtype",
+    "engine_version",
+    "vllm_version",
+    "batch_size",
+)
 # base_model says both runs serve the same model (metadata rule 3), so declaring it under
 # test would hide a model swap.
 NEVER_UNDER_TEST = ("base_model",)
