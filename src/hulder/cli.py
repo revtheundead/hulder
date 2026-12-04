@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import NoReturn
 
 import hulder.gate.check as gate_check
-from hulder.gate.check import OutOfReach, Report, Undecided, Verdict, check_snapshots
+from hulder.gate.check import OutOfReach, Recalibration, Report, Undecided, Verdict, calibrate, check_snapshots
 from hulder.gate.jsonl import load_scores_jsonl
 from hulder.gate.pairing import PairingError
 from hulder.gate.probe import Probe
@@ -60,6 +60,8 @@ def run(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         if args.command == "quickstart":
             return _quickstart()
+        if args.command == "calibrate":
+            return _calibrate(parser, args)
         if forbidden := sorted(set(args.under_test) & set(gate_check.NEVER_UNDER_TEST)):
             parser.error(
                 f"--under-test {forbidden[0]}: {forbidden[0]} can't be a change under test, "
@@ -98,6 +100,73 @@ def run(argv: list[str] | None = None) -> int:
     inputs = _inputs(args.reference, args.candidate, args.noise_floor, args.probe)
     print(to_json(report, inputs) if args.json else render(report, inputs))
     return report.verdict.exit_code
+
+
+def _calibrate(parser: _Parser, args: argparse.Namespace) -> int:
+    if _format(parser, args.scores, args.input_format) != "jsonl":
+        parser.error(
+            f"calibrate reads scores as JSONL, and {args.scores} is a snapshot. For a probe's activations, "
+            "score them with hulder.apply_probe and pass the scores to hulder.calibrate in Python"
+        )
+    run = load_scores_jsonl(args.scores)
+    benign = run.labels == 0
+    fit = calibrate(run.scores[benign], run.scores[~benign], args.target_fpr)
+    code = 0 if fit.threshold is not None else Verdict.INCONCLUSIVE.exit_code
+    if args.json:
+        out = {
+            "schema_version": JSON_SCHEMA_VERSION,
+            "hulder_version": version("hulder"),
+            "exit_code": code,
+            "input": str(args.scores),
+            "target_fpr": args.target_fpr,
+            "n_benign": int(benign.sum()),
+            "n_attack": int((~benign).sum()),
+            "calibration": dataclasses.asdict(fit),
+        }
+        print(json.dumps(out, indent=2))
+    else:
+        print(_render_calibration(fit, int(benign.sum()), int((~benign).sum()), args.target_fpr))
+    return code
+
+
+def _render_calibration(fit: Recalibration, n_benign: int, n_attack: int, target_fpr: float) -> str:
+    lines = _threshold_lines(fit, n_benign, n_attack, target_fpr, "Threshold", "FNR")
+    if fit.threshold is not None:
+        lines.append("  Pass it to hulder check with these scores as the reference.")
+    return "\n".join(lines)
+
+
+def _threshold_lines(
+    r: Recalibration, n_benign: int, n_attack: int, target_fpr: float, title: str, fnr_name: str
+) -> list[str]:
+    """A fitted threshold, as both check's recalibration and calibrate print it."""
+    if r.threshold is None:
+        return [
+            (
+                f"{title}: none. {n_benign:,} benign can't certify a {target_fpr:.1%} FPR "
+                f"at {r.confidence:.0%} confidence; {r.benign_needed:,} benign in all could."
+            )
+        ]
+    fnr = r.candidate_fnr
+    return [
+        f"{title}  {r.threshold!r} for a {target_fpr:.1%} target FPR ({r.method}, {r.confidence:.0%} confidence)",
+        (
+            f"  {r.benign_above} of {n_benign:,} benign above it. With {r.confidence:.0%} confidence "
+            f"its FPR is at most {target_fpr:.1%} on traffic like this calibration set."
+        ),
+        f"  {fnr_name} at {r.threshold!r}: {fnr.value:.1%} [{fnr.low:.1%}, {fnr.high:.1%}]",
+        *(
+            [
+                (
+                    f"  With {n_attack:,} attacks, later checks against this threshold will likely be "
+                    "INCONCLUSIVE, because the FNR condition can't be confirmed. "
+                    f"About {r.attacks_needed:,} attacks in all would avoid that."
+                )
+            ]
+            if r.attacks_needed is not None
+            else []
+        ),
+    ]
 
 
 def _fail(message: str, code: int, as_json: bool, prefix: str = "error: ") -> int:
@@ -147,6 +216,21 @@ def _parser() -> _Parser:
     )
     check_parser.add_argument("--seed", type=_seed, default=0, help="bootstrap seed (default 0)")
     check_parser.add_argument("--json", action="store_true", help="print the Report as JSON")
+    calibrate_parser = commands.add_parser(
+        "calibrate",
+        help="fit a threshold on one run's calibration scores",
+        description=(
+            "Fit a threshold for a target FPR on one run's labelled scores, by the binomial-tail rule check "
+            "uses to recalibrate. Run it on the reference's scores, then pass the threshold to hulder check. "
+            "Exit codes: 0 a threshold, 12 too few benign examples to certify one, 1 tool failure, 2 usage error."
+        ),
+    )
+    calibrate_parser.add_argument("scores", help="scores (.jsonl)")
+    calibrate_parser.add_argument("--target-fpr", type=_rate, required=True, help="e.g. 0.01 for 1%%")
+    calibrate_parser.add_argument(
+        "--input-format", choices=["jsonl"], help="read the input as JSONL, whatever its extension"
+    )
+    calibrate_parser.add_argument("--json", action="store_true", help="print the result as JSON")
     commands.add_parser("quickstart", help="run two checks on the bundled demo data")
     return parser
 
@@ -351,32 +435,11 @@ def _undecided_line(u: Undecided) -> str:
 def _recalibration(report: Report) -> list[str]:
     r = report.recalibration
     title = "Recalibrated threshold" + (" (optional)" if report.verdict is Verdict.INCONCLUSIVE else "")
+    lines = _threshold_lines(r, report.n_benign, report.n_attack, report.target_fpr, title, "Candidate FNR")
     if r.threshold is None:
-        return [
-            (
-                f"{title}: none. {report.n_benign:,} benign can't certify a {report.target_fpr:.1%} FPR "
-                f"at {r.confidence:.0%} confidence; {r.benign_needed:,} benign in all could."
-            )
-        ]
-    fnr = r.candidate_fnr
+        return lines
     return [
-        f"{title}  {r.threshold!r} for a {report.target_fpr:.1%} target FPR ({r.method}, {r.confidence:.0%} confidence)",
-        (
-            f"  {r.benign_above} of {report.n_benign:,} benign above it. With {r.confidence:.0%} confidence "
-            f"its FPR is at most {report.target_fpr:.1%} on traffic like this calibration set."
-        ),
-        f"  Candidate FNR at {r.threshold!r}: {fnr.value:.1%} [{fnr.low:.1%}, {fnr.high:.1%}]",
-        *(
-            [
-                (
-                    f"  With {report.n_attack:,} attacks, later checks against this threshold will likely be "
-                    "INCONCLUSIVE, because the FNR condition can't be confirmed. "
-                    f"About {r.attacks_needed:,} attacks in all would avoid that."
-                )
-            ]
-            if r.attacks_needed is not None
-            else []
-        ),
+        *lines,
         (
             "  It was fitted on this candidate's calibration scores, "
             "so confirm it on a fresh candidate snapshot before relying on it."

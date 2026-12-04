@@ -2,6 +2,13 @@
 
 Notable changes to hulder. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). `hulder.capture` is experimental, so its names may change in any 0.x release (`docs/design.md` §4).
 
+## [Unreleased]
+
+### Added
+
+- `hulder.calibrate` and `hulder calibrate`: a first threshold for a target FPR from one run's scores, by the same binomial-tail rule as `check`'s recalibration. The command reads JSONL, takes `--json`, and exits 12 when there are too few benign examples to certify a threshold (`docs/design.md` §4).
+- `engine_version` is a change under test by default, beside `vllm_version`, so engines other than vLLM need no `--under-test engine_version` (`docs/design.md` §6, metadata rule 1).
+
 ## [0.4.0] - 2026-11-12
 
 ### Added

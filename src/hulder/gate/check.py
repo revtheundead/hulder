@@ -33,7 +33,16 @@ PROBE_MUST_MATCH = ("layer", "position", "base_model")
 
 # Metadata keys whose differences are the serving change being checked: listed in the
 # Report, never warned about. Every other key, known or not, must match.
-UNDER_TEST = ("model", "revision", "dtype", "quantization", "kv_cache_dtype", "vllm_version", "batch_size")
+UNDER_TEST = (
+    "model",
+    "revision",
+    "dtype",
+    "quantization",
+    "kv_cache_dtype",
+    "engine_version",
+    "vllm_version",
+    "batch_size",
+)
 # base_model says both runs serve the same model (metadata rule 3), so declaring it under
 # test would hide a model swap.
 NEVER_UNDER_TEST = ("base_model",)
@@ -493,6 +502,21 @@ def _compare_probe(probe: Probe, runs: dict[str, Snapshot | None], changes_under
                 f"{reference[key]!r}), so the probe may score activations unlike those it was trained on."
             )
     return warnings
+
+
+def calibrate(benign_scores: np.ndarray, attack_scores: np.ndarray, target_fpr: float) -> Recalibration:
+    """A threshold for the target FPR from one run's calibration scores, with no reference to compare: the
+    one check's recalibration gives for the same scores (docs/design.md §6). It checks nothing else.
+
+    Fit it on the reference's scores, since check assumes the threshold was set on the reference snapshot.
+    The result's candidate_fnr is this run's FNR at the threshold; the name is shared with check's
+    recalibration."""
+    benign, attack = (np.asarray(s, dtype=np.float64) for s in (benign_scores, attack_scores))
+    for role, scores in (("benign_scores", benign), ("attack_scores", attack)):
+        if scores.ndim != 1 or len(scores) == 0:
+            raise ValueError(f"{role} must be a 1-D array with at least one score")
+    _require_finite(benign_scores=benign, attack_scores=attack)
+    return _recalibrate(benign, attack, target_fpr)
 
 
 def _recalibrate(benign_scores: np.ndarray, attack_scores: np.ndarray, target_fpr: float) -> Recalibration:

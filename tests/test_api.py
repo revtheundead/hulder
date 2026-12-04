@@ -18,6 +18,7 @@ PUBLIC = [
     "Snapshot",
     "Verdict",
     "apply_probe",
+    "calibrate",
     "check",
     "check_snapshots",
     "clopper_pearson",
