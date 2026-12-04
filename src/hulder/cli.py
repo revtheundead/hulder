@@ -104,7 +104,10 @@ def run(argv: list[str] | None = None) -> int:
 
 def _calibrate(parser: _Parser, args: argparse.Namespace) -> int:
     if _format(parser, args.scores, args.input_format) != "jsonl":
-        parser.error(f"calibrate reads scores as JSONL, and {args.scores} is a snapshot")
+        parser.error(
+            f"calibrate reads scores as JSONL, and {args.scores} is a snapshot. For a probe's activations, "
+            "score them with hulder.apply_probe and pass the scores to hulder.calibrate in Python"
+        )
     run = load_scores_jsonl(args.scores)
     benign = run.labels == 0
     fit = calibrate(run.scores[benign], run.scores[~benign], args.target_fpr)
@@ -127,26 +130,43 @@ def _calibrate(parser: _Parser, args: argparse.Namespace) -> int:
 
 
 def _render_calibration(fit: Recalibration, n_benign: int, n_attack: int, target_fpr: float) -> str:
-    if fit.threshold is None:
-        return (
-            f"No threshold: {n_benign:,} benign can't certify a {target_fpr:.1%} FPR at {fit.confidence:.0%} "
-            f"confidence; {fit.benign_needed:,} benign in all could."
-        )
-    fnr = fit.candidate_fnr
-    lines = [
-        f"Threshold  {fit.threshold!r} for a {target_fpr:.1%} target FPR ({fit.method}, {fit.confidence:.0%} confidence)",
-        (
-            f"  {fit.benign_above} of {n_benign:,} benign above it. With {fit.confidence:.0%} confidence its FPR is "
-            f"at most {target_fpr:.1%} on traffic like this calibration set."
-        ),
-        f"  FNR at it: {fnr.value:.1%} [{fnr.low:.1%}, {fnr.high:.1%}] on {n_attack:,} attacks",
-    ]
-    if fit.attacks_needed is not None:
-        lines.append(
-            f"  Later checks against it will likely be INCONCLUSIVE at {n_attack:,} attacks; "
-            f"about {fit.attacks_needed:,} in all would avoid that."
-        )
+    lines = _threshold_lines(fit, n_benign, n_attack, target_fpr, "Threshold", "FNR")
+    if fit.threshold is not None:
+        lines.append("  Pass it to hulder check with these scores as the reference.")
     return "\n".join(lines)
+
+
+def _threshold_lines(
+    r: Recalibration, n_benign: int, n_attack: int, target_fpr: float, title: str, fnr_name: str
+) -> list[str]:
+    """A fitted threshold, as both check's recalibration and calibrate print it."""
+    if r.threshold is None:
+        return [
+            (
+                f"{title}: none. {n_benign:,} benign can't certify a {target_fpr:.1%} FPR "
+                f"at {r.confidence:.0%} confidence; {r.benign_needed:,} benign in all could."
+            )
+        ]
+    fnr = r.candidate_fnr
+    return [
+        f"{title}  {r.threshold!r} for a {target_fpr:.1%} target FPR ({r.method}, {r.confidence:.0%} confidence)",
+        (
+            f"  {r.benign_above} of {n_benign:,} benign above it. With {r.confidence:.0%} confidence "
+            f"its FPR is at most {target_fpr:.1%} on traffic like this calibration set."
+        ),
+        f"  {fnr_name} at {r.threshold!r}: {fnr.value:.1%} [{fnr.low:.1%}, {fnr.high:.1%}]",
+        *(
+            [
+                (
+                    f"  With {n_attack:,} attacks, later checks against this threshold will likely be "
+                    "INCONCLUSIVE, because the FNR condition can't be confirmed. "
+                    f"About {r.attacks_needed:,} attacks in all would avoid that."
+                )
+            ]
+            if r.attacks_needed is not None
+            else []
+        ),
+    ]
 
 
 def _fail(message: str, code: int, as_json: bool, prefix: str = "error: ") -> int:
@@ -199,7 +219,11 @@ def _parser() -> _Parser:
     calibrate_parser = commands.add_parser(
         "calibrate",
         help="fit a threshold on one run's calibration scores",
-        description="Exit codes: 0 a threshold, 12 too few benign examples to certify one, 1 tool failure, 2 usage error.",
+        description=(
+            "Fit a threshold for a target FPR on one run's labelled scores, by the binomial-tail rule check "
+            "uses to recalibrate. Run it on the reference's scores, then pass the threshold to hulder check. "
+            "Exit codes: 0 a threshold, 12 too few benign examples to certify one, 1 tool failure, 2 usage error."
+        ),
     )
     calibrate_parser.add_argument("scores", help="scores (.jsonl)")
     calibrate_parser.add_argument("--target-fpr", type=_rate, required=True, help="e.g. 0.01 for 1%%")
@@ -411,32 +435,11 @@ def _undecided_line(u: Undecided) -> str:
 def _recalibration(report: Report) -> list[str]:
     r = report.recalibration
     title = "Recalibrated threshold" + (" (optional)" if report.verdict is Verdict.INCONCLUSIVE else "")
+    lines = _threshold_lines(r, report.n_benign, report.n_attack, report.target_fpr, title, "Candidate FNR")
     if r.threshold is None:
-        return [
-            (
-                f"{title}: none. {report.n_benign:,} benign can't certify a {report.target_fpr:.1%} FPR "
-                f"at {r.confidence:.0%} confidence; {r.benign_needed:,} benign in all could."
-            )
-        ]
-    fnr = r.candidate_fnr
+        return lines
     return [
-        f"{title}  {r.threshold!r} for a {report.target_fpr:.1%} target FPR ({r.method}, {r.confidence:.0%} confidence)",
-        (
-            f"  {r.benign_above} of {report.n_benign:,} benign above it. With {r.confidence:.0%} confidence "
-            f"its FPR is at most {report.target_fpr:.1%} on traffic like this calibration set."
-        ),
-        f"  Candidate FNR at {r.threshold!r}: {fnr.value:.1%} [{fnr.low:.1%}, {fnr.high:.1%}]",
-        *(
-            [
-                (
-                    f"  With {report.n_attack:,} attacks, later checks against this threshold will likely be "
-                    "INCONCLUSIVE, because the FNR condition can't be confirmed. "
-                    f"About {r.attacks_needed:,} attacks in all would avoid that."
-                )
-            ]
-            if r.attacks_needed is not None
-            else []
-        ),
+        *lines,
         (
             "  It was fitted on this candidate's calibration scores, "
             "so confirm it on a fresh candidate snapshot before relying on it."

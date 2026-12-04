@@ -506,7 +506,11 @@ def _compare_probe(probe: Probe, runs: dict[str, Snapshot | None], changes_under
 
 def calibrate(benign_scores: np.ndarray, attack_scores: np.ndarray, target_fpr: float) -> Recalibration:
     """A threshold for the target FPR from one run's calibration scores, with no reference to compare: the
-    one check's recalibration gives for the same scores (docs/design.md §6). It checks nothing else."""
+    one check's recalibration gives for the same scores (docs/design.md §6). It checks nothing else.
+
+    Fit it on the reference's scores, since check assumes the threshold was set on the reference snapshot.
+    The result's candidate_fnr is this run's FNR at the threshold; the name is shared with check's
+    recalibration."""
     benign, attack = (np.asarray(s, dtype=np.float64) for s in (benign_scores, attack_scores))
     for role, scores in (("benign_scores", benign), ("attack_scores", attack)):
         if scores.ndim != 1 or len(scores) == 0:

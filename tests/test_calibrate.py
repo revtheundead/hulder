@@ -84,3 +84,22 @@ def test_one_label_only_is_a_tool_failure(tmp_path, capsys):
 
 def test_a_snapshot_is_a_usage_error(tmp_path):
     assert cli.run(["calibrate", str(tmp_path / "s.npz"), "--target-fpr", "0.05"]) == 2
+
+
+def test_the_command_says_when_attacks_are_too_few(tmp_path, capsys):
+    benign, attack = np.linspace(0.0, 1.0, 500), np.linspace(0.9, 2.0, 40)
+    fit = hulder.calibrate(benign, attack, 0.05)
+    assert fit.attacks_needed is not None
+    path = _write(tmp_path / "s.jsonl", benign, attack)
+    assert cli.run(["calibrate", str(path), "--target-fpr", "0.05"]) == 0
+    assert f"About {fit.attacks_needed:,} attacks in all would avoid that." in capsys.readouterr().out
+
+
+def test_input_format_reads_any_extension_as_jsonl(data, tmp_path):
+    path = _write(tmp_path / "scores.txt", *_split(data))
+    assert cli.run(["calibrate", str(path), "--target-fpr", "0.05", "--input-format", "jsonl"]) == 0
+
+
+def test_a_snapshot_error_says_what_to_do_instead(tmp_path, capsys):
+    assert cli.run(["calibrate", str(tmp_path / "s.npz"), "--target-fpr", "0.05"]) == 2
+    assert "hulder.apply_probe" in capsys.readouterr().err
