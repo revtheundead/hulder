@@ -39,3 +39,13 @@ def test_every_number_the_example_quotes_is_in_the_quickstart_output(capsys):
     quoted = set(NUMBER.findall(prose)) - EXPLANATORY
     assert quoted, "the example quotes no numbers"
     assert sorted(quoted - printed) == []
+
+
+def test_the_calibrate_example_is_what_the_command_prints(capsys):
+    section = re.search(r"^## Setting a first threshold\n(.*?)^## ", README.read_text(), re.DOTALL | re.MULTILINE)
+    [command] = re.findall(r"^```\n(hulder calibrate .*?)\n```", section.group(1), re.MULTILINE)
+    [output] = re.findall(r"^```text\n(.*?)\n```", section.group(1), re.DOTALL | re.MULTILINE)
+    args = command.split()[1:]
+    args[1] = str(README.parent / args[1])
+    assert cli.run(args) == 0
+    assert capsys.readouterr().out == output + "\n"

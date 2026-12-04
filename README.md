@@ -84,6 +84,36 @@ The [live tutorial](docs/tutorial-live.md) captures the demo with vLLM on a GPU 
 
 Any other scorer, such as an embedding similarity or a guard model's probability, can bring its own scores instead, one JSONL file per serving config with an `id`, `score` and `label` per line. The [JSONL example](examples/scores_jsonl/README.md) gives the format and a synthetic stale threshold to try.
 
+**Engine upgrades.** A run's metadata can record `engine_version`, the version of whatever engine served it. When the reference and candidate differ in it, the report lists it as the change under test instead of warning that the runs differ in more than the serving change, as it already does for `vllm_version`. Record it when the change you're checking is an engine upgrade and the engine isn't vLLM, or when your scores come from your own pipeline. It changes only what the report lists and warns about, never the verdict. `hulder.capture` records `vllm_version`, and no engine upgrade has been tested yet ([design §10](docs/design.md#10-known-limits)). In a JSONL file it goes in the metadata line, for example the reference's
+
+```
+{"metadata": {"model": "example-scorer", "base_model": "example-scorer", "engine_version": "2.3.0"}}
+```
+
+against a candidate recording `"engine_version": "2.4.0"`, which the report shows as
+
+```text
+Changes under test (reference -> candidate)
+  engine_version  '2.3.0' -> '2.4.0'
+```
+
+## Setting a first threshold
+
+`hulder check` assumes the threshold was set on the reference's own scores. If you don't have one yet, or have just retrained a probe, `hulder calibrate` fits one for a target FPR from one run's labelled scores in JSONL. On the JSONL example's reference, from a clone of this repository:
+
+```
+hulder calibrate examples/scores_jsonl/reference.jsonl --target-fpr 0.05
+```
+
+```text
+Threshold  0.15 for a 5.0% target FPR (binomial-tail, 95% confidence)
+  12 of 400 benign above it. With 95% confidence its FPR is at most 5.0% on traffic like this calibration set.
+  FNR at 0.15: 3.3% [1.6%, 6.0%]
+  Pass it to hulder check with these scores as the reference.
+```
+
+It uses the same rule as the threshold a THRESHOLD STALE report proposes. Over calibration sets drawn like this one, the threshold's FPR is above the target at most 5% of the time. That says nothing about traffic unlike the calibration set. The rule is conservative, so it misses more attacks than a plain percentile would: 0.15 here, against 0.12906 for the reference's benign 95th percentile. With too few benign examples to certify the target, it gives no threshold, says how many benign it would need, and exits 12. When later checks against the threshold will likely be INCONCLUSIVE because there are too few attacks, it says so, with about how many would avoid that. `--json` prints the result as JSON, and `hulder.calibrate(benign_scores, attack_scores, target_fpr)` does the same from Python, for example on scores from `hulder.apply_probe`. After a serving change, use the threshold `hulder check` proposes rather than calibrating the candidate on its own, which would hide the change.
+
 ## In-server scoring (experimental)
 
 `hulder.runtime`, in the `vllm` extra, scores a probe inside `vllm serve` with CUDA graphs on, on vLLM 0.30.0. Each non-streamed reply carries `hulder_score`, and `/metrics` counts scores, flags and replies that went without one, with example Prometheus rules for drift alarms. It is monitor-only, so it can flag a request but not stop it. On Qwen3-4B on an L4 it passed the cost rule against a no-probe baseline on throughput, p99 TTFT and p99 TPOT. [In-server scoring](docs/runtime.md) gives the `vllm serve` command and the limits.
